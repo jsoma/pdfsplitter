@@ -1,0 +1,5 @@
+Source repository: pdf-packets
+Commit: fd098476cac540cfc438d89ad7c647de80b4b4fd
+Crate: crates/pdf-packets-wasm
+Build command:
+  wasm-pack build /home/dev/Development/pdf-packets/crates/pdf-packets-wasm --target web --release --out-dir src/vendor/pdf-packets-wasm
