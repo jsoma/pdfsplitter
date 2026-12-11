@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { matchPages, perceptualHash, similarity } from '../../src/matching';
+import { matchPages, perceptualHash, perceptualHashFromRgba, similarity } from '../../src/matching';
+import { signatureToHex } from '../../src/wasm';
 import type { PageInfo, Signature } from '../../src/types';
 
 function page(number: number, text: string, signature: Signature = Array(256).fill(0)): PageInfo {
@@ -38,6 +39,46 @@ describe('perceptualHash and similarity', () => {
     expect(similarity(black, oneBitApart)).toBe(similarity(oneBitApart, black));
     expect(similarity(black, oneBitApart)).toBeGreaterThan(99);
     expect(similarity(black, oneBitApart)).toBeLessThanOrEqual(100);
+  });
+
+  it('matches golden pdf-packets ramp, solid white, and solid black hashes', () => {
+    const ramp = Uint8Array.from({ length: 64 * 64 }, (_, index) => {
+      const x = index % 64;
+      const y = Math.floor(index / 64);
+      return (x * 3 + y * 5) % 256;
+    });
+    const rampBits = perceptualHash(ramp);
+    const rampHex = signatureToHex(rampBits);
+    expect(rampHex).toBe('aaa880003fff6aaa4aa85ffff00007ffad55a9552bf57e0000ff55aa552a546a');
+
+    const whiteBits = perceptualHash(new Uint8Array(64 * 64).fill(255));
+    expect(whiteBits[0]).toBe(1);
+    expect(whiteBits.slice(1).every((bit) => bit === 0)).toBe(true);
+    expect(signatureToHex(whiteBits)).toBe(`8${'0'.repeat(63)}`);
+
+    const blackBits = perceptualHash(new Uint8Array(64 * 64).fill(0));
+    expect(blackBits.every((bit) => bit === 0)).toBe(true);
+    expect(signatureToHex(blackBits)).toBe('0'.repeat(64));
+  });
+
+  it('matches perceptualHash when hashing a 64x64 RGBA buffer via perceptualHashFromRgba', () => {
+    const gray = Uint8Array.from({ length: 64 * 64 }, (_, index) => {
+      const x = index % 64;
+      const y = Math.floor(index / 64);
+      return (x * 3 + y * 5) % 256;
+    });
+    const rgba = new Uint8Array(64 * 64 * 4);
+    for (let i = 0; i < gray.length; i += 1) {
+      rgba[i * 4] = gray[i];
+      rgba[i * 4 + 1] = gray[i];
+      rgba[i * 4 + 2] = gray[i];
+      rgba[i * 4 + 3] = 255;
+    }
+
+    expect(perceptualHashFromRgba(rgba, 64, 64)).toEqual(perceptualHash(gray));
+    expect(() => perceptualHashFromRgba(rgba.subarray(0, 100), 64, 64)).toThrow(RangeError);
+    expect(() => perceptualHashFromRgba(rgba, 0, 64)).toThrow(RangeError);
+    expect(() => perceptualHashFromRgba(rgba, 64.5, 64)).toThrow(RangeError);
   });
 });
 
@@ -138,5 +179,42 @@ describe('matchPages visual matching', () => {
     expect(result.suggested).not.toContain(2);
     expect(result.unsure).toContain(2);
     expect(result.pages.find((entry) => entry.page === 2)?.score).toBeCloseTo(99.6, 1);
+  });
+
+  it('normalizes page 1 into confirmed and coerces missing fields to null (never undefined)', () => {
+    const result = matchPages({
+      pages: [
+        page(1, 'First page', leadingBits(0)),
+        page(2, 'Second page', leadingBits(128)),
+      ],
+      pageCount: 2,
+      confirmed: [],
+      rejected: [1],
+      threshold: 80,
+      phrases: [],
+      method: 'manual',
+    });
+
+    expect(result.kinds).toEqual([[1]]);
+    expect(result.suggested).toEqual([]);
+    expect(result.unsure).toEqual([]);
+    const page1 = result.pages.find((entry) => entry.page === 1);
+    const page2 = result.pages.find((entry) => entry.page === 2);
+    expect(page1).toEqual({
+      page: 1,
+      score: null,
+      closest: null,
+      kind: 1,
+      phrase: false,
+      suggested: false,
+    });
+    expect(page2).toEqual({
+      page: 2,
+      score: null,
+      closest: null,
+      kind: null,
+      phrase: false,
+      suggested: false,
+    });
   });
 });

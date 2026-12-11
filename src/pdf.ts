@@ -10,7 +10,7 @@ import {
   type RenderTask,
 } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { perceptualHash } from './matching';
+import { perceptualHashFromRgba } from './matching';
 import type { PageInfo } from './types';
 
 export interface PdfSource {
@@ -28,7 +28,6 @@ interface ActiveRender {
 }
 
 const THUMBNAIL_WIDTH = 240;
-const HASH_SIZE = 64;
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 function localPdfAssetUrl(directory: string): string {
@@ -114,20 +113,15 @@ function pageText(items: Awaited<ReturnType<PDFPageProxy['getTextContent']>>['it
 }
 
 function hashCanvas(canvas: HTMLCanvasElement): number[] {
-  const hashCanvas = document.createElement('canvas');
-  hashCanvas.width = HASH_SIZE;
-  hashCanvas.height = HASH_SIZE;
-  const context = hashCanvas.getContext('2d', { willReadFrequently: true });
+  const context = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
   if (!context) throw new Error('Canvas rendering is unavailable in this browser.');
-  context.drawImage(canvas, 0, 0, HASH_SIZE, HASH_SIZE);
-  const rgba = context.getImageData(0, 0, HASH_SIZE, HASH_SIZE).data;
-  const grayscale = new Uint8Array(HASH_SIZE * HASH_SIZE);
-  for (let source = 0, target = 0; target < grayscale.length; source += 4, target += 1) {
-    grayscale[target] = Math.round(
-      rgba[source] * 0.299 + rgba[source + 1] * 0.587 + rgba[source + 2] * 0.114,
-    );
-  }
-  return perceptualHash(grayscale);
+  const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+  const view = new Uint8Array(
+    imageData.data.buffer,
+    imageData.data.byteOffset,
+    imageData.data.byteLength,
+  );
+  return perceptualHashFromRgba(view, imageData.width, imageData.height);
 }
 
 function validatePageNumber(page: number, pageCount: number): void {
@@ -229,7 +223,7 @@ class BrowserPdfSource implements PdfSource {
     const viewport = page.getViewport({ scale: width / unscaled.width });
     staging.width = Math.max(1, Math.round(viewport.width));
     staging.height = Math.max(1, Math.round(viewport.height));
-    const context = staging.getContext('2d', { alpha: false });
+    const context = staging.getContext('2d', { alpha: false, willReadFrequently: !destination });
     if (!context) throw new Error('Canvas rendering is unavailable in this browser.');
 
     const task = page.render({ canvas: staging, canvasContext: context, viewport });
